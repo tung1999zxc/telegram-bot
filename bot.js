@@ -37,10 +37,16 @@ const TAG_DISPLAY_NAMES = {
 // =========================================================
 const SALE_TAGS = ["#st", "#t", "#hanh", "#cn"];
 
+// Tags bị ẨN khỏi menu cho TẤT CẢ mọi người.
+// Chỉ ẩn khỏi menu — nếu gõ tay vẫn dùng được (không bị chặn).
+// =========================================================
+const HIDDEN_TAGS = ["#giahq", "#giavn2"];
+
 // =========================================================
 // TAG KHO - CHỈ MỘT SỐ USERNAME ĐƯỢC DÙNG
 // =========================================================
-const KHO_TAGS = ["#giahq", "#giavn", "#giavn2"];
+// const KHO_TAGS = ["#giahq", "#giavn", "#giavn2"];
+const KHO_TAGS = [ "#giavn" ];
 
 const KHO_ALLOWED_USERNAMES = [
   "@NguyeenTuanAnh",
@@ -65,7 +71,7 @@ const KHO_ALLOWED_USERNAMES = [
 ];
 
 // Chỉ 2 username này được dùng tag #giavn2
-const GIAVN2_ALLOWED_USERNAMES = ["@tranmyyhanh_1312", "@Tung9900","@nguyendiepanh1903"];
+const GIAVN2_ALLOWED_USERNAMES = [ "@Tung9900"];
 
 function canUseTag(ctx, tag) {
   const tagLower = (tag || "").toLowerCase();
@@ -133,9 +139,6 @@ function parseInput(text) {
 // =========================================================
 
 // Trả về kết quả cuối cùng
-
-// Ngưỡng cân nặng (gram) cho tag #giavn: từ ngưỡng này trở đi sẽ tự chuyển sang công thức #giahq
-const AUTO_SWITCH_HQ_WEIGHT = 350;
 
 function isSpecialCase(weight, x) {
   return (x < 8 && weight < 100) || (x < 7 && weight >= 100 && weight <= 200);
@@ -223,10 +226,14 @@ function getConstantHqtt(weightKg) {
 
   return null; // Quá 3,47 kg
 }
-function calculateCombos(weightPerUnit, x, isSpecial, isHqtt = false) {
+// useSpTable = true  → bảng SP (getConstantHqtt), 5 combo
+// useSpTable = false → bảng HQ (getConstantOld), 5 combo
+// Lưu ý: bảng SP chỉ phủ tới 3,47kg — combo nào tổng cân nặng vượt mốc này
+// sẽ bị bỏ khỏi bảng (không tính được giá).
+function calculateCombos(weightPerUnit, x, isSpecial, useSpTable = false) {
   const results = [];
 
-  for (let i = 1; i <= (isHqtt ? 3 : 5); i++) {
+  for (let i = 1; i <= 5; i++) {
     // n là tổng số lượng sản phẩm (Ví dụ combo 2+2 thì n = 4)
     const n = isSpecial ? i * 2 : i;
 
@@ -235,13 +242,11 @@ function calculateCombos(weightPerUnit, x, isSpecial, isHqtt = false) {
     const totalWeightGram = weightPerUnit * n + packagingFee;
 
     let price;
-    if (isHqtt) {
+    if (useSpTable) {
       const constant = getConstantHqtt(totalWeightGram / 1000);
       // Công thức: (25 * x * n + constant) / 17
       price = constant ? Math.round((25 * x * n + constant) / 17) : null;
     } else {
-      // Đối với hàm cũ, ta cần truyền n vào để tính theo công thức mới
-      // Nên tôi sẽ tính trực tiếp hằng số ở đây hoặc bạn cập nhật hàm getPriceByWeight
       const constant = getConstantOld(totalWeightGram / 1000);
       price = constant ? Math.round((25 * x * n + constant) / 17) : null;
     }
@@ -412,7 +417,9 @@ async function sendPriceToGroup(ctx, data, combos, photoId, tag) {
 // =========================================================
 async function sendTagsMenu(ctx) {
   const allTags = Object.keys(TAG_GROUPS);
-  const tags = allTags.filter((t) => !SALE_TAGS.includes(t));
+  const tags = allTags.filter(
+    (t) => !SALE_TAGS.includes(t) && !HIDDEN_TAGS.includes(t),
+  );
 
   // Chia tags thành các hàng, mỗi hàng tối đa 2 button
   const rows = [];
@@ -444,8 +451,10 @@ async function sendTagsMenu(ctx) {
 // =========================================================
 async function sendMainMenu(ctx) {
   const allTags = Object.keys(TAG_GROUPS);
-  // Lọc tag KHO mà user không có quyền
-  const visibleTags = allTags.filter((t) => canUseTag(ctx, t));
+  // Lọc tag KHO mà user không có quyền + ẩn tag ẩn khỏi menu cho tất cả
+  const visibleTags = allTags.filter(
+    (t) => canUseTag(ctx, t) && !HIDDEN_TAGS.includes(t),
+  );
   const otherTags = visibleTags.filter((t) => !SALE_TAGS.includes(t));
 
   const rows = [];
@@ -959,24 +968,15 @@ bot.on("message", async (ctx) => {
       );
     }
 
-    // ⚡ Sau khi đảo công thức:
-    //   #giahq                    → bảng getConstantOld  (HQ cũ)
-    //   #giavn, weight ≤ 350g     → bảng getConstantHqtt (SP cũ)
-    //   #giavn, weight  > 350g    → bảng getConstantOld  (HQ cũ) — KHÔNG chuyển tag
-    //   #giavn2, mọi cân nặng     → bảng getConstantHqtt (SP cũ)
+    // ✅ Đã bỏ cơ chế tự chuyển công thức theo cân nặng.
+    // Mỗi tag dùng cố định một bảng công thức, đều ra 5 combo:
+    //   #giahq  → bảng getConstantOld  (HQ)
+    //   #giavn  → bảng getConstantHqtt (SP)
+    //   #giavn2 → bảng getConstantHqtt (SP)
+    // Combo nào vượt phạm vi bảng (SP: trên 3,47kg) sẽ bị bỏ khỏi bảng.
     const currentTag = originalTag;
-    const useHqFormula =
-      (originalTag === "#giavn" && data.weight <= AUTO_SWITCH_HQ_WEIGHT) ||
-      originalTag === "#giavn2";
-    // Trường hợp cần note: gõ #giavn nhưng cân nặng > 350g → đang dùng bảng HQ
-    const autoSwitched =
-      originalTag === "#giavn" && data.weight > AUTO_SWITCH_HQ_WEIGHT;
-
-    if (autoSwitched) {
-      console.log(
-        `[AUTO-SWITCH] ${originalTag} ${data.weight}g > ${AUTO_SWITCH_HQ_WEIGHT}g → đang dùng bảng HQ (giữ nguyên tag #giavn)`,
-      );
-    }
+    // true = dùng bảng SP (getConstantHqtt), false = dùng bảng HQ (getConstantOld)
+    const useSpTable = originalTag !== "#giahq";
 
     const special =
       typeof isSpecialCase === "function"
@@ -984,7 +984,7 @@ bot.on("message", async (ctx) => {
         : false;
     const combos =
       typeof calculateCombos === "function"
-        ? calculateCombos(data.weight, data.x, special, useHqFormula)
+        ? calculateCombos(data.weight, data.x, special, useSpTable)
         : [];
 
     if (combos.length === 0) return ctx.reply("❌ Không tính được giá.");
@@ -1010,12 +1010,8 @@ bot.on("message", async (ctx) => {
         id: ctx.from.id,
       };
     });
-    const autoSwitchNote = autoSwitched
-      ? `\n⚠️ ${data.weight}g > 350g → tự động chuyển bảng KHO TQ .`
-      : "";
-
     await ctx.reply(
-      `✅ Làm giá ${useHqFormula ? "SP" : "HQ"} thành công.${autoSwitchNote}`,
+      `✅ Làm giá ${useSpTable ? "SP" : "HQ"} thành công.`,
     );
     return sendMainMenu(ctx);
   }
