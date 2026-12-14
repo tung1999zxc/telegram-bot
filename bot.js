@@ -68,6 +68,7 @@ const KHO_ALLOWED_USERNAMES = [
   "@winny220103",
   "@kientrunglinh123",
   "@nguyendiepanh1903",
+  "@phinavy0401",
 ];
 
 // Chỉ 2 username này được dùng tag #giavn2
