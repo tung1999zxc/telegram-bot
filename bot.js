@@ -1,5 +1,6 @@
 require("dotenv").config();
 const { Telegraf } = require("telegraf");
+const { handleLedgerMessage } = require("./ledger");
 
 const bot = new Telegraf(process.env.BOT_TOKEN);
 
@@ -735,6 +736,11 @@ async function sendToAdmins(ctx, tag, content, fileType, fileId) {
 bot.on("message", async (ctx) => {
   const msg = ctx.message;
   const userId = ctx.from.id;
+
+  // --- 0. GHI BẢNG CHUYỂN KHOẢN (ledger.js) ---
+  // Chỉ xử lý khi tin nhắn đến từ nhóm được cấu hình trong LEDGER_CHAT_ID.
+  // Nếu không phải nhóm đó, hàm trả về false và bot chạy tiếp như bình thường.
+  if (await handleLedgerMessage(ctx)) return;
 
   // Lấy nội dung chữ từ Album hoặc tin nhắn đơn
   let captionText = ctx.album
